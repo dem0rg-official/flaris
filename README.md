@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/dem0rg-official/flaris/releases/latest">
-    <img src="https://img.shields.io/badge/Download-Flaris--1.0.0.apk-FF4D79?style=for-the-badge&logo=android&logoColor=white" alt="Download Latest APK" />
+    <img src="https://img.shields.io/badge/Download-Flaris--1.0.0.apk-6E56FF?style=for-the-badge&logo=android&logoColor=white" alt="Download Latest APK" />
   </a>
   <img src="https://img.shields.io/badge/Rust-Core%20%2B%20UniFFI-orange?style=for-the-badge&logo=rust&logoColor=white" alt="Rust Core" />
   <img src="https://img.shields.io/badge/Android-Jetpack%20Compose-3DDC84?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
