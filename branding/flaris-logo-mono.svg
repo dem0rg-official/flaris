@@ -1,15 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">
-  <!-- Monochrome 24x24 mark (optical weight 3.0u, min gap >= 2.0u) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="512" height="512" fill="none">
   <path
-    d="M6.2 19.2 L6.2 8.4 C6.2 6.0 8.1 4.2 10.5 4.2 L18.2 4.2"
-    stroke="#0D101B"
-    stroke-width="3.0"
+    d="M41 72 L41 46 C41 40.477 45.477 36 51 36 L69 36"
+    stroke="#111114"
+    stroke-width="7.5"
     stroke-linecap="round"
     stroke-linejoin="round"/>
   <path
-    d="M10.4 12.2 L13.4 12.2"
-    stroke="#0D101B"
-    stroke-width="3.0"
+    d="M51 54 L58 54"
+    stroke="#111114"
+    stroke-width="7.5"
     stroke-linecap="round"/>
-  <circle cx="18.0" cy="12.2" r="1.65" fill="#0D101B"/>
+  <circle cx="69" cy="54" r="3.9" fill="#111114"/>
 </svg>
