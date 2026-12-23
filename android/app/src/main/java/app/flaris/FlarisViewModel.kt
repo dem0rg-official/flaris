@@ -34,7 +34,7 @@ data class FlarisUiState(
         themeMode = "system",
         accentPalette = "system_dynamic",
         syncAccentWithStrip = false,
-        frostedGlassEnabled = true,
+        frostedGlassEnabled = false,
         gamma = 2.2f,
         recentColorsArgb = emptyList(),
         icType = 5u,
@@ -225,10 +225,13 @@ class FlarisViewModel(application: Application) : AndroidViewModel(application) 
     /** Live color change while dragging (saveRecent=false -> zero recent-colors spam!) */
     fun setSolidColor(argb: UInt, saveRecent: Boolean = true) {
         val b = _uiState.value.brightness.coerceIn(0, 255).toUByte()
+        val activeWasOff = _uiState.value.devices.any { it.id == _uiState.value.activeDeviceId && !it.powerOn }
         controller.setSolidColor(argb, b, saveRecent)
         bleBridge.flushOutbox()
+        val updatedDevices = if (activeWasOff || saveRecent) controller.listDevices() else null
         _uiState.update {
             it.copy(
+                devices = updatedDevices ?: it.devices,
                 selectedColorArgb = argb,
                 dominantStripColor = Color(argb.toInt()),
                 settings = if (saveRecent) controller.getSettings() else it.settings,
@@ -250,19 +253,24 @@ class FlarisViewModel(application: Application) : AndroidViewModel(application) 
     fun setCct(kelvin: Int) {
         val k = kelvin.coerceIn(2700, 6500).toUShort()
         val b = _uiState.value.brightness.coerceIn(0, 255).toUByte()
+        val activeWasOff = _uiState.value.devices.any { it.id == _uiState.value.activeDeviceId && !it.powerOn }
         controller.setCct(k, b)
         bleBridge.flushOutbox()
-        _uiState.update { it.copy(cctKelvin = kelvin) }
+        val updatedDevices = if (activeWasOff) controller.listDevices() else null
+        _uiState.update { it.copy(devices = updatedDevices ?: it.devices, cctKelvin = kelvin) }
     }
 
     fun setBrightness(brightness: Int) {
         val b = brightness.coerceIn(0, 255)
+        val activeWasOff = _uiState.value.devices.any { it.id == _uiState.value.activeDeviceId && !it.powerOn }
         controller.setBrightness(b.toUByte())
         bleBridge.flushOutbox()
-        _uiState.update { it.copy(brightness = b) }
+        val updatedDevices = if (activeWasOff) controller.listDevices() else null
+        _uiState.update { it.copy(devices = updatedDevices ?: it.devices, brightness = b) }
     }
 
     fun paintStroke(index: Int, argb: UInt, isEraser: Boolean, mirror: Boolean, brushRadius: Int) {
+        val activeWasOff = _uiState.value.devices.any { it.id == _uiState.value.activeDeviceId && !it.powerOn }
         val updated = controller.paintStroke(
             index = index.coerceAtLeast(0).toUInt(),
             argb = argb,
@@ -271,26 +279,27 @@ class FlarisViewModel(application: Application) : AndroidViewModel(application) 
             brushRadius = brushRadius.coerceIn(1, 4).toUInt()
         )
         bleBridge.flushOutbox()
-        _uiState.update { it.copy(paintPixels = updated) }
+        val updatedDevices = if (activeWasOff && !isEraser) controller.listDevices() else null
+        _uiState.update { it.copy(devices = updatedDevices ?: it.devices, paintPixels = updated) }
     }
 
     fun setPaintMotion(motion: Int, speedPct: Int = _uiState.value.paintSpeedPct) {
         val spd = speedPct.coerceIn(1, 100)
         controller.setPaintMotion(motion.toUByte(), spd.toUByte())
         bleBridge.flushOutbox()
-        _uiState.update { it.copy(paintMotion = motion, paintSpeedPct = spd) }
+        _uiState.update { it.copy(devices = controller.listDevices(), paintMotion = motion, paintSpeedPct = spd) }
     }
 
     fun paintFillGradient(startArgb: UInt, endArgb: UInt) {
         val updated = controller.paintFillGradient(startArgb, endArgb)
         bleBridge.flushOutbox()
-        _uiState.update { it.copy(paintPixels = updated) }
+        _uiState.update { it.copy(devices = controller.listDevices(), paintPixels = updated) }
     }
 
     fun paintUndo() {
         val updated = controller.paintUndo()
         bleBridge.flushOutbox()
-        _uiState.update { it.copy(paintPixels = updated) }
+        _uiState.update { it.copy(devices = controller.listDevices(), paintPixels = updated) }
     }
 
     fun paintClear() {
@@ -318,6 +327,7 @@ class FlarisViewModel(application: Application) : AndroidViewModel(application) 
         bleBridge.flushOutbox()
         _uiState.update {
             it.copy(
+                devices = controller.listDevices(),
                 activeSceneKey = sceneKey,
                 sceneSpeedPct = spd,
                 sceneDirection = direction,
@@ -351,7 +361,7 @@ class FlarisViewModel(application: Application) : AndroidViewModel(application) 
     fun playCustomScene(sceneId: String) {
         controller.playCustomScene(sceneId)
         bleBridge.flushOutbox()
-        _uiState.update { it.copy(activeSceneKey = sceneId) }
+        _uiState.update { it.copy(devices = controller.listDevices(), activeSceneKey = sceneId) }
     }
 
     fun addSchedule(

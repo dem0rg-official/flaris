@@ -135,6 +135,10 @@ data class FlarisStrings(
     val syncAccentSubtitle: String,
     val gammaTitle: String,
     val gammaSubtitle: String,
+    // Connection gate
+    val stripRequiredTitle: String,
+    val stripRequiredSubtitle: String,
+    val goToStrips: String,
 )
 
 private val RuStrings = FlarisStrings(
@@ -259,6 +263,9 @@ private val RuStrings = FlarisStrings(
     syncAccentSubtitle = "Подстраивать акцент UI под текущий цвет активной LED-ленты",
     gammaTitle = "Гамма-коррекция LED",
     gammaSubtitle = "Делает регулировку яркости на низких уровнях плавной для глаз (2.2)",
+    stripRequiredTitle = "Необходимо подключиться к ленте",
+    stripRequiredSubtitle = "Этот раздел станет доступен после подключения к LED-ленте на главном экране.",
+    goToStrips = "Перейти к лентам",
 )
 
 private val EnStrings = FlarisStrings(
@@ -383,6 +390,9 @@ private val EnStrings = FlarisStrings(
     syncAccentSubtitle = "Match UI accent to the active LED strip's live color",
     gammaTitle = "LED Gamma correction",
     gammaSubtitle = "Smooths perceived brightness at low dimming levels (2.2)",
+    stripRequiredTitle = "Connect to a strip first",
+    stripRequiredSubtitle = "This section becomes available once you connect to an LED strip on the main screen.",
+    goToStrips = "Go to Strips",
 )
 
 val LocalFlarisStrings = staticCompositionLocalOf { RuStrings }

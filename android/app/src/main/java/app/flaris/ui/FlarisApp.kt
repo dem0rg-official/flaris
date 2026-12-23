@@ -20,22 +20,28 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -57,6 +63,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.flaris.FlarisViewModel
 import app.flaris.i18n.FlarisStrings
@@ -64,6 +71,7 @@ import app.flaris.i18n.LocalFlarisStrings
 import app.flaris.i18n.rememberFlarisStrings
 import app.flaris.theme.FlarisTheme
 import app.flaris.ui.frosted.AmbientBackdrop
+import app.flaris.ui.frosted.FrostedCard
 import app.flaris.ui.frosted.FrostedChromeSurface
 import app.flaris.ui.frosted.LocalBackdropHazeState
 import app.flaris.ui.screens.ColorScreen
@@ -146,6 +154,8 @@ fun FlarisApp(viewModel: FlarisViewModel) {
                     bottom = 104.dp,
                 )
 
+                val hasConnectedStrip = state.devices.any { it.state == "connected" }
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -169,46 +179,74 @@ fun FlarisApp(viewModel: FlarisViewModel) {
                                 onRenameDevice = viewModel::renameDevice,
                                 contentPadding = contentPadding,
                             )
-                            FlarisTab.Color -> ColorScreen(
-                                state = state,
-                                livePixels = viewModel.livePixels,
-                                onSelectColor = viewModel::setSolidColor,
-                                onCommitRecentColor = viewModel::commitRecentColor,
-                                onClearRecentColors = viewModel::clearRecentColors,
-                                onSelectCct = viewModel::setCct,
-                                onBrightnessChange = viewModel::setBrightness,
-                                contentPadding = contentPadding,
-                            )
-                            FlarisTab.Paint -> PaintScreen(
-                                state = state,
-                                onStroke = viewModel::paintStroke,
-                                onSetPaintMotion = viewModel::setPaintMotion,
-                                onFillGradient = viewModel::paintFillGradient,
-                                onUndo = viewModel::paintUndo,
-                                onClear = viewModel::paintClear,
-                                contentPadding = contentPadding,
-                            )
-                            FlarisTab.Scenes -> ScenesScreen(
-                                state = state,
-                                livePixels = viewModel.livePixels,
-                                onPlayFirmwareScene = viewModel::playFirmwareScene,
-                                onSetCustomPalette = viewModel::setCustomEffectPalette,
-                                onBrightnessChange = viewModel::setBrightness,
-                                onSaveCustomScene = viewModel::saveCustomScene,
-                                onDuplicateScene = viewModel::duplicateScene,
-                                onDeleteCustomScene = viewModel::deleteCustomScene,
-                                onPlayCustomScene = viewModel::playCustomScene,
-                                contentPadding = contentPadding,
-                            )
-                            FlarisTab.Schedule -> ScheduleScreen(
-                                state = state,
-                                onAddSchedule = viewModel::addSchedule,
-                                onToggleSchedule = viewModel::toggleSchedule,
-                                onDeleteSchedule = viewModel::deleteSchedule,
-                                onStartSleepTimer = viewModel::startSleepTimer,
-                                onCancelSleepTimer = viewModel::cancelSleepTimer,
-                                contentPadding = contentPadding,
-                            )
+                            FlarisTab.Color -> if (hasConnectedStrip) {
+                                ColorScreen(
+                                    state = state,
+                                    livePixels = viewModel.livePixels,
+                                    onSelectColor = viewModel::setSolidColor,
+                                    onCommitRecentColor = viewModel::commitRecentColor,
+                                    onClearRecentColors = viewModel::clearRecentColors,
+                                    onSelectCct = viewModel::setCct,
+                                    onBrightnessChange = viewModel::setBrightness,
+                                    contentPadding = contentPadding,
+                                )
+                            } else {
+                                ConnectStripRequiredScreen(
+                                    onGoToDevices = { currentTab = FlarisTab.Devices },
+                                    contentPadding = contentPadding,
+                                )
+                            }
+                            FlarisTab.Paint -> if (hasConnectedStrip) {
+                                PaintScreen(
+                                    state = state,
+                                    onStroke = viewModel::paintStroke,
+                                    onSetPaintMotion = viewModel::setPaintMotion,
+                                    onFillGradient = viewModel::paintFillGradient,
+                                    onUndo = viewModel::paintUndo,
+                                    onClear = viewModel::paintClear,
+                                    contentPadding = contentPadding,
+                                )
+                            } else {
+                                ConnectStripRequiredScreen(
+                                    onGoToDevices = { currentTab = FlarisTab.Devices },
+                                    contentPadding = contentPadding,
+                                )
+                            }
+                            FlarisTab.Scenes -> if (hasConnectedStrip) {
+                                ScenesScreen(
+                                    state = state,
+                                    livePixels = viewModel.livePixels,
+                                    onPlayFirmwareScene = viewModel::playFirmwareScene,
+                                    onSetCustomPalette = viewModel::setCustomEffectPalette,
+                                    onBrightnessChange = viewModel::setBrightness,
+                                    onSaveCustomScene = viewModel::saveCustomScene,
+                                    onDuplicateScene = viewModel::duplicateScene,
+                                    onDeleteCustomScene = viewModel::deleteCustomScene,
+                                    onPlayCustomScene = viewModel::playCustomScene,
+                                    contentPadding = contentPadding,
+                                )
+                            } else {
+                                ConnectStripRequiredScreen(
+                                    onGoToDevices = { currentTab = FlarisTab.Devices },
+                                    contentPadding = contentPadding,
+                                )
+                            }
+                            FlarisTab.Schedule -> if (hasConnectedStrip) {
+                                ScheduleScreen(
+                                    state = state,
+                                    onAddSchedule = viewModel::addSchedule,
+                                    onToggleSchedule = viewModel::toggleSchedule,
+                                    onDeleteSchedule = viewModel::deleteSchedule,
+                                    onStartSleepTimer = viewModel::startSleepTimer,
+                                    onCancelSleepTimer = viewModel::cancelSleepTimer,
+                                    contentPadding = contentPadding,
+                                )
+                            } else {
+                                ConnectStripRequiredScreen(
+                                    onGoToDevices = { currentTab = FlarisTab.Devices },
+                                    contentPadding = contentPadding,
+                                )
+                            }
                             FlarisTab.Settings -> SettingsScreen(
                                 state = state,
                                 onUpdateSettings = viewModel::updateSettings,
@@ -261,8 +299,14 @@ fun FlarisApp(viewModel: FlarisViewModel) {
                                     animationSpec = tween(220),
                                     label = "navPillBg",
                                 )
+                                val requiresConnection = tab != FlarisTab.Devices && tab != FlarisTab.Settings
+                                val isLocked = requiresConnection && !hasConnectedStrip
                                 val iconTint by animateColorAsState(
-                                    targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    targetValue = when {
+                                        selected -> MaterialTheme.colorScheme.onPrimaryContainer
+                                        isLocked -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     animationSpec = tween(180),
                                     label = "navIconTint",
                                 )
@@ -324,6 +368,66 @@ fun FlarisApp(viewModel: FlarisViewModel) {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectStripRequiredScreen(
+    onGoToDevices: () -> Unit,
+    contentPadding: PaddingValues,
+) {
+    val str = LocalFlarisStrings.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(contentPadding),
+        contentAlignment = Alignment.Center,
+    ) {
+        FrostedCard(
+            shape = RoundedCornerShape(28.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(64.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.BluetoothSearching,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = str.stripRequiredTitle,
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = str.stripRequiredSubtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(4.dp))
+                Button(
+                    onClick = onGoToDevices,
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Text(str.goToStrips)
                 }
             }
         }

@@ -1,4 +1,5 @@
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use flaris_ble::{BleError, BleTransport, DeviceManager, DiscoveredPeripheral, GattWrite};
 use flaris_core::{
@@ -261,6 +262,15 @@ struct EngineInner {
     paint_motion: u8,
     paint_speed: u8,
     sleep_timer: Option<SleepTimer>,
+    sleep_base_brightness: u8,
+}
+
+fn next_unique_id(prefix: &str) -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{}:{}", prefix, nanos)
 }
 
 impl EngineInner {
@@ -358,6 +368,7 @@ impl FlarisController {
             paint_motion: 0,
             paint_speed: 80,
             sleep_timer: None,
+            sleep_base_brightness: 230,
         };
 
         Arc::new(Self {
@@ -527,7 +538,7 @@ impl FlarisController {
         g.active_brightness = brightness;
         g.active_mode = PlaybackMode::Solid(rgb);
         let id = g.active_device_id.clone();
-        let remapped = g.state.settings.hardware_config.color_order.remap(rgb);
+        let remapped = g.active_hardware_config().color_order.remap(rgb);
         let corrected = g.gamma.apply(remapped);
         if !id.is_empty() {
             let _ = g.ble.set_color(&id, corrected, brightness);
@@ -671,7 +682,7 @@ impl FlarisController {
             return;
         };
         g.active_brightness = brightness;
-        let order = g.state.settings.hardware_config.color_order;
+        let order = g.active_hardware_config().color_order;
         let raw_palette: Vec<Rgb> = if custom_palette_argb.is_empty() {
             scene_palette_rgbs(scene)
         } else {
@@ -774,7 +785,7 @@ impl FlarisController {
         colors_argb: Vec<u32>,
     ) -> FfiCustomScene {
         let mut g = self.inner.lock().unwrap();
-        let id = format!("scene:custom:{}", g.state.custom_scenes.len() + 1);
+        let id = next_unique_id("scene:custom");
         let rgbs: Vec<Rgb> = if colors_argb.is_empty() {
             vec![Rgb::from_hex(0xFF4D79), Rgb::from_hex(0x38E8FF)]
         } else {
@@ -824,7 +835,7 @@ impl FlarisController {
             .find(|s| s.id == scene_id)?
             .clone();
         let mut copy = orig;
-        copy.id = format!("scene:copy:{}", g.state.custom_scenes.len() + 1);
+        copy.id = next_unique_id("scene:copy");
         copy.name = format!("{} (копия)", copy.name);
         let out = FfiCustomScene {
             id: copy.id.clone(),
@@ -861,7 +872,7 @@ impl FlarisController {
             .cloned()
         {
             g.active_brightness = scene.brightness;
-            let order = g.state.settings.hardware_config.color_order;
+            let order = g.active_hardware_config().color_order;
             let palette: Vec<Rgb> = scene
                 .keyframes
                 .iter()
@@ -968,7 +979,7 @@ impl FlarisController {
         duration_minutes: u16,
     ) -> FfiScheduleRule {
         let mut g = self.inner.lock().unwrap();
-        let id = format!("sched:{}", g.state.schedules.len() + 1);
+        let id = next_unique_id("sched");
         let target_id = g.active_device_id.clone();
         let action = match action_kind.as_str() {
             "power_on" => ScheduleAction::PowerOn,
@@ -1028,6 +1039,7 @@ impl FlarisController {
     pub fn start_sleep_timer(&self, minutes: u32, fade_out_seconds: u32) {
         let mut g = self.inner.lock().unwrap();
         let target = g.active_device_id.clone();
+        g.sleep_base_brightness = g.active_brightness;
         g.sleep_timer = Some(SleepTimer {
             target_device_or_group_id: target,
             remaining_seconds: minutes * 60,
@@ -1050,11 +1062,12 @@ impl FlarisController {
         };
         if done {
             g.sleep_timer = None;
+            g.active_brightness = g.sleep_base_brightness;
             if !target.is_empty() {
                 let _ = g.ble.set_power(&target, false);
             }
         } else if scale < 1.0 {
-            let scaled_b = (g.active_brightness as f32 * scale).round() as u8;
+            let scaled_b = (g.sleep_base_brightness as f32 * scale).round().clamp(1.0, 255.0) as u8;
             g.active_brightness = scaled_b;
             g.sync_current_frame_to_active_device(0.0);
         }

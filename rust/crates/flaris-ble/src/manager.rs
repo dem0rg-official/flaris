@@ -249,6 +249,7 @@ impl DeviceManager {
                 .devices
                 .get_mut(id)
                 .ok_or_else(|| BleError::DeviceNotFound(id.to_string()))?;
+            dev.info.power_on = true;
             dev.info.current_color = rgb;
             dev.info.brightness = brightness;
             (
@@ -266,6 +267,7 @@ impl DeviceManager {
                 .devices
                 .get_mut(id)
                 .ok_or_else(|| BleError::DeviceNotFound(id.to_string()))?;
+            dev.info.power_on = true;
             dev.info.brightness = brightness;
             dev.info.current_color = flaris_core::Cct::new(kelvin, brightness).to_rgb();
             (
@@ -289,6 +291,7 @@ impl DeviceManager {
                 .devices
                 .get_mut(id)
                 .ok_or_else(|| BleError::DeviceNotFound(id.to_string()))?;
+            dev.info.power_on = true;
             dev.info.brightness = brightness;
             (
                 dev.driver.service_uuid().to_string(),
@@ -344,6 +347,10 @@ impl DeviceManager {
                 .devices
                 .get_mut(id)
                 .ok_or_else(|| BleError::DeviceNotFound(id.to_string()))?;
+            let has_lit_pixel = pixels.iter().any(|c| c.r > 0 || c.g > 0 || c.b > 0);
+            if has_lit_pixel {
+                dev.info.power_on = true;
+            }
             dev.info.brightness = brightness;
             if !pixels.is_empty() {
                 dev.info.current_color = flaris_core::PixelBuffer {
@@ -386,6 +393,7 @@ impl DeviceManager {
                 .devices
                 .get_mut(id)
                 .ok_or_else(|| BleError::DeviceNotFound(id.to_string()))?;
+            dev.info.power_on = true;
             dev.info.brightness = brightness;
             let pkts = if dev.info.protocol == ProtocolKind::ZenggeLednetWf {
                 vec![ZenggeLednetWfDevice::new().packet_segment_scene(

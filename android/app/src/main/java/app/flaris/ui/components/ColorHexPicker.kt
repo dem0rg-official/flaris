@@ -79,10 +79,9 @@ fun HexColorInputRow(
 ) {
     val focusManager = LocalFocusManager.current
     var hexText by remember { mutableStateOf(currentArgb.toHexRgb()) }
-    var isEditing by remember { mutableStateOf(false) }
 
     LaunchedEffect(currentArgb) {
-        if (!isEditing) {
+        if (parseHexColor(hexText) != currentArgb) {
             hexText = currentArgb.toHexRgb()
         }
     }
@@ -107,7 +106,6 @@ fun HexColorInputRow(
             onValueChange = { raw ->
                 val filtered = raw.uppercase().filter { it == '#' || it in '0'..'9' || it in 'A'..'F' }.take(7)
                 hexText = filtered
-                isEditing = true
                 val candidate = parseHexColor(filtered)
                 if (candidate != null && filtered.removePrefix("#").length == 6) {
                     onApplyColor(candidate)
@@ -128,7 +126,6 @@ fun HexColorInputRow(
                         onApplyColor(it)
                         hexText = it.toHexRgb()
                     }
-                    isEditing = false
                     focusManager.clearFocus()
                 }
             ),
@@ -140,7 +137,6 @@ fun HexColorInputRow(
                     onApplyColor(it)
                     hexText = it.toHexRgb()
                 }
-                isEditing = false
                 focusManager.clearFocus()
             },
             enabled = isValid,

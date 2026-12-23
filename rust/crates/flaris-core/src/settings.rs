@@ -102,7 +102,7 @@ impl Default for AppSettings {
             theme_mode: ThemeMode::System,
             accent_palette: AccentPalette::SystemDynamic,
             sync_accent_with_strip: false,
-            frosted_glass_enabled: true,
+            frosted_glass_enabled: false,
             gamma: 2.2,
             recent_colors: vec![
                 Rgb::from_hex(0xFF4D79),
