@@ -1,0 +1,7 @@
+[package]
+name = "flaris-protocols"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+flaris-core.workspace = true

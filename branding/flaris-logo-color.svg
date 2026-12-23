@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="flarisBg" x1="0" y1="0" x2="108" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#141829"/>
+      <stop offset="100%" stop-color="#090B14"/>
+    </linearGradient>
+    <radialGradient id="flarisGlow" cx="54" cy="52" r="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF5C7C" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#38E8FF" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#090B14" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="flarisSpectrum" x1="28" y1="78" x2="80" y2="28" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF4D79"/>
+      <stop offset="48%" stop-color="#FFB84D"/>
+      <stop offset="100%" stop-color="#38E8FF"/>
+    </linearGradient>
+    <linearGradient id="flarisSpark" x1="60" y1="48" x2="76" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFE066"/>
+      <stop offset="100%" stop-color="#38E8FF"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Background squircle -->
+  <rect width="108" height="108" rx="24" fill="url(#flarisBg)"/>
+  <rect width="108" height="108" rx="24" fill="url(#flarisGlow)"/>
+
+  <!-- Primary continuous LED ribbon forming the "F" spine + top arc -->
+  <path
+    d="M34 78 L34 42 C34 33.163 41.163 26 50 26 L75 26"
+    stroke="url(#flarisSpectrum)"
+    stroke-width="11"
+    stroke-linecap="round"
+    stroke-linejoin="round"/>
+
+  <!-- Middle LED flow segment -->
+  <path
+    d="M49 54 L61 54"
+    stroke="url(#flarisSpectrum)"
+    stroke-width="11"
+    stroke-linecap="round"/>
+
+  <!-- Addressable pixel flare spark -->
+  <circle cx="75" cy="54" r="5.5" fill="url(#flarisSpark)"/>
+</svg>

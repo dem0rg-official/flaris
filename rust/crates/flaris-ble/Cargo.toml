@@ -1,0 +1,9 @@
+[package]
+name = "flaris-ble"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+flaris-core.workspace = true
+flaris-protocols.workspace = true
+thiserror.workspace = true

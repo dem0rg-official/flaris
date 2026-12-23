@@ -1,0 +1,21 @@
+[package]
+name = "flaris-ffi"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "flaris_ffi"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+flaris-core.workspace = true
+flaris-protocols.workspace = true
+flaris-engine.workspace = true
+flaris-ble.workspace = true
+flaris-scheduler.workspace = true
+flaris-storage.workspace = true
+uniffi = { version = "0.28", features = ["cli"] }

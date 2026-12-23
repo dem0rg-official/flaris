@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">
+  <!-- Inverse white-on-dark 24x24 mark -->
+  <rect width="24" height="24" rx="5.5" fill="#0D101B"/>
+  <path
+    d="M6.2 19.2 L6.2 8.4 C6.2 6.0 8.1 4.2 10.5 4.2 L18.2 4.2"
+    stroke="#FFFFFF"
+    stroke-width="3.0"
+    stroke-linecap="round"
+    stroke-linejoin="round"/>
+  <path
+    d="M10.4 12.2 L13.4 12.2"
+    stroke="#FFFFFF"
+    stroke-width="3.0"
+    stroke-linecap="round"/>
+  <circle cx="18.0" cy="12.2" r="1.65" fill="#FFFFFF"/>
+</svg>
