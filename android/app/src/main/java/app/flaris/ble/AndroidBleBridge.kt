@@ -17,24 +17,51 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
+import uniffi.flaris_ffi.FfiClock
 import uniffi.flaris_ffi.FfiGattWrite
 import uniffi.flaris_ffi.FlarisController
+import java.util.ArrayDeque
+import java.util.Calendar
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 
 private val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
+/** Builds an exact local wall-clock timestamp (respecting device timezone) for hardware RTC & timers. */
+fun currentFfiClock(): FfiClock {
+    val cal = Calendar.getInstance()
+    val dow = when (cal.get(Calendar.DAY_OF_WEEK)) {
+        Calendar.MONDAY -> 1
+        Calendar.TUESDAY -> 2
+        Calendar.WEDNESDAY -> 3
+        Calendar.THURSDAY -> 4
+        Calendar.FRIDAY -> 5
+        Calendar.SATURDAY -> 6
+        Calendar.SUNDAY -> 7
+        else -> 1
+    }
+    return FfiClock(
+        year = cal.get(Calendar.YEAR).toUShort(),
+        month = (cal.get(Calendar.MONTH) + 1).toUByte(),
+        day = cal.get(Calendar.DAY_OF_MONTH).toUByte(),
+        hour = cal.get(Calendar.HOUR_OF_DAY).toUByte(),
+        minute = cal.get(Calendar.MINUTE).toUByte(),
+        second = cal.get(Calendar.SECOND).toUByte(),
+        weekday1Mon = dow.toUByte(),
+    )
+}
+
 /**
- * Production Android BLE bridge enhanced with Zengge (`com.zengge.blev2`) discovery & GATT mechanics:
- * - Parses Manufacturer Specific Data (0x5A00 / 0x005A), Service Data (`fe00`, `ffff`, `fff6`), and raw AD bytes.
- * - Uses LOW_LATENCY + MATCH_MODE_AGGRESSIVE + reportDelay=0 for immediate strip discovery.
- * - Also checks already-connected GATT devices (`getConnectedDevices(GATT)`).
- * - Resolves Zengge (`ff01`/`ff11`) and ELK-BLEDOM (`fff3`/`ffe1`/`ffe9`) write characteristics,
- *   enables notify CCCD (`ff02`/`ff22`/`fff4`/`ffe2`), and serializes writes so Android never drops frames.
+ * Multi-protocol Android BLE bridge with per-device inter-packet settle pacing:
+ * - Supports Zengge (`ff01`/`ff11`), ELK-BLEDDM/BLEDOM/MELK (`fff3`/`ffe1`), Triones (`ffd9`),
+ *   SP110E (`ffe1`), BJ_LED (`ee02`), and Govee BLE (`...2b11`).
+ * - Honors `FfiGattWrite.delayAfterMs` (e.g. 300ms for ELK-BLEDDM) between consecutive GATT writes
+ *   so multi-packet bursts (RTC sync + timer, effect + speed + brightness) are never dropped by slow MCUs.
  */
 class AndroidBleBridge(
     private val context: Context,
@@ -46,11 +73,16 @@ class AndroidBleBridge(
     private val adapter: BluetoothAdapter? get() = bluetoothManager?.adapter
     private val gatts = ConcurrentHashMap<String, BluetoothGatt>()
     private val resolvedWriteChars = ConcurrentHashMap<String, BluetoothGattCharacteristic>()
-    private val pendingWrites = ConcurrentLinkedQueue<FfiGattWrite>()
+    private val writeQueueLock = Any()
+    private val pendingWrites = ArrayDeque<Pair<FfiGattWrite, Int>>()
     private val writeInFlight = AtomicBoolean(false)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
     private var lastWriteDispatchMs = 0L
+
+    @Volatile
+    private var currentWriteDelayMs = 30L
 
     @Volatile
     private var lastNotifyMs = 0L
@@ -96,7 +128,6 @@ class AndroidBleBridge(
             }
         }
 
-        // Also parse raw AD structures (AD type 0xFF = Manufacturer Specific Data, 0x16 = 16-bit Service Data)
         val raw = record.bytes
         if (raw != null) {
             var idx = 0
@@ -226,8 +257,12 @@ class AndroidBleBridge(
                 false,
                 object : BluetoothGattCallback() {
                     private fun finishSetup(gatt: BluetoothGatt) {
-                        Log.i("FlarisBLE", "GATT ready -> $deviceAddress, services=$discoveredUuidsRef")
-                        controller.notifyGattReady(deviceAddress, discoveredUuidsRef.toList())
+                        val clock = currentFfiClock()
+                        Log.i(
+                            "FlarisBLE",
+                            "GATT ready -> $deviceAddress, services=$discoveredUuidsRef, clock=${clock.hour}:${clock.minute}:${clock.second} wd=${clock.weekday1Mon}"
+                        )
+                        controller.notifyGattReady(deviceAddress, discoveredUuidsRef.toList(), clock)
                         flushOutbox()
                         onDevicesChanged()
                     }
@@ -235,7 +270,6 @@ class AndroidBleBridge(
                     override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
                         Log.i("FlarisBLE", "onConnectionStateChange addr=$deviceAddress status=$status state=$newState")
                         if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
-                            // Strictly 1 GATT op in flight: discoverServices FIRST (never call requestMtu simultaneously!)
                             val ok = runCatching { gatt.discoverServices() }.getOrDefault(false)
                             Log.i("FlarisBLE", "discoverServices() -> $ok")
                         } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
@@ -254,7 +288,9 @@ class AndroidBleBridge(
                         discoveredUuidsRef.clear()
                         var bestChar: BluetoothGattCharacteristic? = null
                         var bestPriority = -1
+                        var bestSvcUuid = ""
                         var notifyChar: BluetoothGattCharacteristic? = null
+                        var notifyFallback: BluetoothGattCharacteristic? = null
 
                         for (svc in gatt.services) {
                             val svcStr = svc.uuid.toString().lowercase()
@@ -263,14 +299,6 @@ class AndroidBleBridge(
                                 val chStr = ch.uuid.toString().lowercase()
                                 val props = ch.properties
                                 Log.i("FlarisBLE", "  svc=$svcStr ch=$chStr props=$props")
-
-                                if ((props and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) {
-                                    if (chStr.contains("0000ff02") || chStr.contains("0000ff22") ||
-                                        chStr.contains("0000fff4") || chStr.contains("0000ffe2")
-                                    ) {
-                                        notifyChar = ch
-                                    }
-                                }
 
                                 val writable = (props and (
                                     BluetoothGattCharacteristic.PROPERTY_WRITE or
@@ -281,26 +309,55 @@ class AndroidBleBridge(
                                     chStr.contains("0000ff01") -> 100
                                     chStr.contains("0000ff11") -> 98
                                     chStr.contains("0000fff3") -> 95
-                                    chStr.contains("0000ffe1") -> 90
+                                    chStr.contains("0a0b0c0d2b11") -> 94 // Govee
+                                    chStr.contains("0000ffd9") -> 92     // Triones
+                                    chStr.contains("0000ee02") -> 91     // BJ_LED
+                                    chStr.contains("0000ffe1") -> 90     // SP110E / Alt ELK
                                     chStr.contains("0000ffe9") -> 85
                                     svcStr.contains("0000ffff") || svcStr.contains("0000fe00") ||
                                         svcStr.contains("0000fff6") || svcStr.contains("0000fff0") ||
-                                        svcStr.contains("0000ffe0") -> 70
+                                        svcStr.contains("0000ffe0") || svcStr.contains("0000ffd5") ||
+                                        svcStr.contains("0000ee01") -> 70
                                     else -> 10
                                 }
                                 if (priority > bestPriority) {
                                     bestPriority = priority
                                     bestChar = ch
+                                    bestSvcUuid = svcStr
                                 }
                             }
                         }
 
+                        // Pick notify characteristic from the SAME service as bestChar (e.g. ff02 for ff01, fff4 for fff3)
+                        for (svc in gatt.services) {
+                            val svcStr = svc.uuid.toString().lowercase()
+                            for (ch in svc.characteristics) {
+                                val chStr = ch.uuid.toString().lowercase()
+                                val props = ch.properties
+                                if ((props and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) {
+                                    if (svcStr == bestSvcUuid) {
+                                        if (chStr.contains("0000ff02") || chStr.contains("0000ff22") ||
+                                            chStr.contains("0000fff4") || chStr.contains("0000ffe2") ||
+                                            chStr.contains("0000ffd4") || chStr.contains("0a0b0c0d2b10")
+                                        ) {
+                                            notifyChar = ch
+                                        }
+                                    } else if (notifyFallback == null && (
+                                            chStr.contains("0000ff02") || chStr.contains("0000fff4")
+                                            )
+                                    ) {
+                                        notifyFallback = ch
+                                    }
+                                }
+                            }
+                        }
+                        if (notifyChar == null) notifyChar = notifyFallback
+
                         if (bestChar != null) {
                             resolvedWriteChars[deviceAddress] = bestChar
-                            Log.i("FlarisBLE", "Resolved write char=${bestChar.uuid} priority=$bestPriority")
+                            Log.i("FlarisBLE", "Resolved write char=${bestChar.uuid} notify=${notifyChar?.uuid} priority=$bestPriority")
                         }
 
-                        // Step 2: Enable notifications (wait for onDescriptorWrite), or move straight to requestMtu
                         val cccdStarted = if (notifyChar != null) {
                             runCatching {
                                 gatt.setCharacteristicNotification(notifyChar, true)
@@ -345,9 +402,12 @@ class AndroidBleBridge(
                         characteristic: BluetoothGattCharacteristic,
                         status: Int,
                     ) {
-                        Log.d("FlarisBLE", "onCharacteristicWrite ch=${characteristic.uuid} status=$status")
-                        writeInFlight.set(false)
-                        pumpNextWrite()
+                        Log.d("FlarisBLE", "onCharacteristicWrite ch=${characteristic.uuid} status=$status settle=${currentWriteDelayMs}ms")
+                        val waitMs = currentWriteDelayMs.coerceAtLeast(15L)
+                        mainHandler.postDelayed({
+                            writeInFlight.set(false)
+                            pumpNextWrite()
+                        }, waitMs)
                     }
 
                     override fun onCharacteristicChanged(
@@ -357,6 +417,26 @@ class AndroidBleBridge(
                     ) {
                         val hex = value.joinToString(" ") { "%02X".format(it) }
                         Log.i("FlarisBLE", "RX <- $deviceAddress ch=${characteristic.uuid} [$hex]")
+                        if (controller.ingestBleNotification(deviceAddress, value)) {
+                            Log.i("FlarisBLE", "Synced physical state from RX <- $deviceAddress")
+                            onDevicesChanged()
+                        }
+                    }
+
+                    @Suppress("DEPRECATION")
+                    @Deprecated("Deprecated in Android 13")
+                    override fun onCharacteristicChanged(
+                        gatt: BluetoothGatt,
+                        characteristic: BluetoothGattCharacteristic,
+                    ) {
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                            val value = characteristic.value ?: return
+                            val hex = value.joinToString(" ") { "%02X".format(it) }
+                            Log.i("FlarisBLE", "RX <- $deviceAddress ch=${characteristic.uuid} [$hex]")
+                            if (controller.ingestBleNotification(deviceAddress, value)) {
+                                onDevicesChanged()
+                            }
+                        }
                     }
                 },
                 BluetoothDevice.TRANSPORT_LE,
@@ -385,11 +465,27 @@ class AndroidBleBridge(
     fun flushOutbox() {
         if (!hasBlePermissions()) return
         val writes: List<FfiGattWrite> = controller.drainPendingBleWrites()
-        for (w in writes) {
-            if (pendingWrites.size > 48) {
-                pendingWrites.poll()
+        if (writes.isNotEmpty()) {
+            synchronized(writeQueueLock) {
+                for (w in writes) {
+                    if (w.coalesceKey.isNotEmpty()) {
+                        val iter = pendingWrites.iterator()
+                        while (iter.hasNext()) {
+                            val existing = iter.next().first
+                            val sameDevice = existing.deviceId == w.deviceId
+                            val replace = sameDevice && (
+                                existing.coalesceKey == w.coalesceKey ||
+                                    (w.coalesceKey == "scene" && existing.coalesceKey == "speed")
+                                )
+                            if (replace) iter.remove()
+                        }
+                    }
+                    if (pendingWrites.size > 48) {
+                        pendingWrites.removeFirst()
+                    }
+                    pendingWrites.addLast(w to 0)
+                }
             }
-            pendingWrites.offer(w)
         }
         pumpNextWrite()
     }
@@ -397,17 +493,20 @@ class AndroidBleBridge(
     @SuppressLint("MissingPermission")
     private fun pumpNextWrite() {
         val now = System.currentTimeMillis()
-        // Safety release in case a peripheral didn't fire onCharacteristicWrite
-        if (writeInFlight.get() && now - lastWriteDispatchMs > 75L) {
+        val watchdogMs = currentWriteDelayMs + 250L
+        if (writeInFlight.get() && now - lastWriteDispatchMs > watchdogMs) {
             writeInFlight.set(false)
         }
         if (!writeInFlight.compareAndSet(false, true)) return
 
-        val next = pendingWrites.poll()
-        if (next == null) {
+        val entry = synchronized(writeQueueLock) {
+            if (pendingWrites.isEmpty()) null else pendingWrites.removeFirst()
+        }
+        if (entry == null) {
             writeInFlight.set(false)
             return
         }
+        val (next, attempt) = entry
 
         val gatt = gatts[next.deviceId]
         val characteristic = resolvedWriteChars[next.deviceId]
@@ -416,12 +515,16 @@ class AndroidBleBridge(
 
         if (gatt == null || characteristic == null) {
             writeInFlight.set(false)
+            pumpNextWrite()
             return
         }
 
+        val settleMs = next.delayAfterMs.toLong().coerceIn(20L, 600L)
+        currentWriteDelayMs = settleMs
         lastWriteDispatchMs = now
+
         val hex = next.payload.joinToString(" ") { "%02X".format(it) }
-        Log.i("FlarisBLE", "TX -> ${next.deviceId} ch=${characteristic.uuid} [$hex]")
+        Log.i("FlarisBLE", "TX -> ${next.deviceId} ch=${characteristic.uuid} settle=${settleMs}ms key=${next.coalesceKey} [$hex]")
         val supportsNoResponse =
             (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
         val writeType = if (supportsNoResponse) {
@@ -445,7 +548,19 @@ class AndroidBleBridge(
         }.getOrDefault(false)
 
         if (!started) {
-            writeInFlight.set(false)
+            Log.w("FlarisBLE", "GATT write busy/failed for ${next.deviceId} (attempt ${attempt + 1}/4)")
+            if (attempt < 3) {
+                synchronized(writeQueueLock) {
+                    pendingWrites.addFirst(next to (attempt + 1))
+                }
+                mainHandler.postDelayed({
+                    writeInFlight.set(false)
+                    pumpNextWrite()
+                }, 65L)
+            } else {
+                writeInFlight.set(false)
+                pumpNextWrite()
+            }
         }
     }
 }

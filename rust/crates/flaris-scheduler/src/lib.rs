@@ -79,6 +79,7 @@ mod tests {
             target_device_or_group_id: "dev".into(),
             remaining_seconds: 120,
             fade_out_seconds: 60,
+            hardware_off_clock: None,
         };
         let (scale1, done1) = tick_sleep_timer(&mut timer, 90);
         assert!(!done1);

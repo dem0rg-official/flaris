@@ -74,6 +74,23 @@ pub struct BuiltInEffectMeta {
     pub default_speed: f32,
 }
 
+/// Protocol-native firmware scene / mode definition exposed uniformly across all LED drivers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FirmwareSceneMeta {
+    /// Hardware opcode or scene index understood by the device's driver.
+    pub id: u8,
+    /// Stable globally unique key (e.g. `"zg_game"`, `"elk_jump_rgb"`, `"tri_fade7"`).
+    pub key: String,
+    pub name_ru: String,
+    pub name_en: String,
+    /// Category slug (e.g. `"life"`, `"nature"`, `"jump"`, `"fade"`, `"breathe"`, `"strobe"`).
+    pub category: String,
+    pub default_speed: u8,
+    /// Preview animation style (`"wave"`, `"jump"`, `"fade"`, `"breathe"`, `"strobe"`, `"chase"`).
+    pub preview_style: String,
+    pub preview_palette: Vec<Rgb>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SceneKeyframe {
     /// Position along the loop in `0.0..=1.0`.

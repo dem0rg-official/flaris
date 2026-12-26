@@ -1,6 +1,5 @@
 package app.flaris.ui.screens
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -119,11 +118,11 @@ fun DevicesScreen(
                     if (state.isScanning) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
-                        Text(str.stop, maxLines = 1)
+                        Text(str.stop, maxLines = 1, softWrap = false)
                     } else {
                         Icon(Icons.AutoMirrored.Rounded.BluetoothSearching, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(str.scan, maxLines = 1)
+                        Text(str.scan, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -227,12 +226,12 @@ fun DevicesScreen(
                     FilterChip(
                         selected = !showAllBle,
                         onClick = { showAllBle = false },
-                        label = { Text(str.filterLed) },
+                        label = { Text(str.filterLed, maxLines = 1, softWrap = false) },
                     )
                     FilterChip(
                         selected = showAllBle,
                         onClick = { showAllBle = true },
-                        label = { Text(str.filterAllBle) },
+                        label = { Text(str.filterAllBle, maxLines = 1, softWrap = false) },
                     )
                 }
             }
@@ -278,17 +277,19 @@ fun DevicesScreen(
                     animationSpec = FlarisMotion.snappySpring(),
                     label = "deviceBorder"
                 )
-                val cardColor by animateColorAsState(
-                    targetValue = if (isSelected) {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainer
-                    },
-                    animationSpec = FlarisMotion.expressiveEffects(),
-                    label = "deviceCardColor"
-                )
                 val connected = device.state == "connected"
                 val connecting = device.state == "connecting"
+
+                val capsSummary = remember(device.protocol, device.supportsAddressable, device.supportsHardwareSchedule, str.isRu) {
+                    buildList {
+                        add(device.protocol)
+                        if (device.supportsAddressable) add("RGBIC")
+                        if (device.supportsHardwareSchedule) {
+                            add(if (str.isRu) "Таймер в чипе" else "Chip Timer")
+                        }
+                        add("${device.rssi} dBm")
+                    }.joinToString(" · ")
+                }
 
                 FrostedCard(
                     shape = RoundedCornerShape(22.dp),
@@ -336,7 +337,7 @@ fun DevicesScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "${device.protocol} · ${device.rssi} dBm · ${device.id}",
+                                    text = capsSummary,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -366,6 +367,7 @@ fun DevicesScreen(
                                             else -> str.connect
                                         },
                                         maxLines = 1,
+                                        softWrap = false,
                                     )
                                 },
                             )

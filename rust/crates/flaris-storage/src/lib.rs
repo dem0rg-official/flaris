@@ -3,8 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use flaris_core::{
-    AppSettings, CustomScene, DeviceGroup, EffectDirection, EffectMood, Rgb, SceneKeyframe,
-    ScheduleRule, StripHardwareConfig,
+    AppSettings, CustomScene, DeviceGroup, DeviceProfile, ScheduleRule, StripHardwareConfig,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -20,12 +19,19 @@ pub enum StorageError {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersistedState {
     pub settings: AppSettings,
+    #[serde(default)]
     pub groups: Vec<DeviceGroup>,
+    /// Legacy global custom scenes (kept only for backward-compatible loading).
+    #[serde(default)]
     pub custom_scenes: Vec<CustomScene>,
+    #[serde(default)]
     pub schedules: Vec<ScheduleRule>,
-    /// Per-device hardware strip configuration keyed by BLE device ID (MAC address).
+    /// Legacy per-device hardware strip config (migrated automatically into `device_profiles`).
     #[serde(default)]
     pub device_configs: HashMap<String, StripHardwareConfig>,
+    /// Full per-device individual profile keyed by BLE device ID (MAC address).
+    #[serde(default)]
+    pub device_profiles: HashMap<String, DeviceProfile>,
 }
 
 impl Default for PersistedState {
@@ -33,30 +39,10 @@ impl Default for PersistedState {
         Self {
             settings: AppSettings::default(),
             groups: Vec::new(),
-            custom_scenes: vec![
-                CustomScene {
-                    id: "scene:flaris_dusk".into(),
-                    name: "Вечерний Flaris".into(),
-                    mood: EffectMood::Calm,
-                    speed: 0.7,
-                    brightness: 230,
-                    direction: EffectDirection::Forward,
-                    keyframes: vec![
-                        SceneKeyframe {
-                            position: 0.0,
-                            colors: vec![Rgb::from_hex(0xFF4D79), Rgb::from_hex(0xFFB84D)],
-                            brightness: 1.0,
-                        },
-                        SceneKeyframe {
-                            position: 0.5,
-                            colors: vec![Rgb::from_hex(0x9D6BFF), Rgb::from_hex(0x38E8FF)],
-                            brightness: 0.85,
-                        },
-                    ],
-                },
-            ],
+            custom_scenes: Vec::new(),
             schedules: Vec::new(),
             device_configs: HashMap::new(),
+            device_profiles: HashMap::new(),
         }
     }
 }
@@ -77,7 +63,18 @@ impl LocalStore {
             return Ok(PersistedState::default());
         }
         let raw = fs::read_to_string(&self.path)?;
-        Ok(serde_json::from_str(&raw).unwrap_or_default())
+        let mut state: PersistedState = serde_json::from_str(&raw).unwrap_or_default();
+        // Migrate legacy `device_configs` into `device_profiles` if not yet present
+        for (id, hw) in state.device_configs.clone() {
+            state.device_profiles.entry(id).or_insert_with(|| DeviceProfile {
+                custom_name: None,
+                hardware_config: hw,
+                gamma: state.settings.gamma,
+                recent_colors: Vec::new(),
+                custom_scenes: Vec::new(),
+            });
+        }
+        Ok(state)
     }
 
     pub fn save(&self, state: &PersistedState) -> Result<(), StorageError> {

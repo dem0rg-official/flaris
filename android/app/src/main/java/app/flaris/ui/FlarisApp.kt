@@ -110,6 +110,23 @@ fun FlarisApp(viewModel: FlarisViewModel) {
     val hazeState = remember { HazeState() }
     val haptic = LocalHapticFeedback.current
 
+    val activeDevice = remember(state.devices, state.activeDeviceId) {
+        state.devices.find { it.id == state.activeDeviceId }
+    }
+    val activeConnected = activeDevice?.state == "connected"
+    val showPaintTab = !activeConnected || (activeDevice?.supportsAddressable == true)
+
+    // Automatically leave Paint tab when switching to a non-addressable strip (e.g. ELK-BLEDDM)
+    LaunchedEffect(activeDevice?.id, showPaintTab) {
+        if (currentTab == FlarisTab.Paint && !showPaintTab) {
+            currentTab = FlarisTab.Color
+        }
+    }
+
+    val visibleTabs = remember(showPaintTab) {
+        FlarisTab.entries.filter { it != FlarisTab.Paint || showPaintTab }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
@@ -154,7 +171,7 @@ fun FlarisApp(viewModel: FlarisViewModel) {
                     bottom = 104.dp,
                 )
 
-                val hasConnectedStrip = state.devices.any { it.state == "connected" }
+                val hasConnectedStrip = activeConnected
 
                 Box(
                     modifier = Modifier
@@ -217,6 +234,7 @@ fun FlarisApp(viewModel: FlarisViewModel) {
                                     state = state,
                                     livePixels = viewModel.livePixels,
                                     onPlayFirmwareScene = viewModel::playFirmwareScene,
+                                    onSpeedChange = viewModel::setSceneSpeed,
                                     onSetCustomPalette = viewModel::setCustomEffectPalette,
                                     onBrightnessChange = viewModel::setBrightness,
                                     onSaveCustomScene = viewModel::saveCustomScene,
@@ -239,6 +257,7 @@ fun FlarisApp(viewModel: FlarisViewModel) {
                                     onDeleteSchedule = viewModel::deleteSchedule,
                                     onStartSleepTimer = viewModel::startSleepTimer,
                                     onCancelSleepTimer = viewModel::cancelSleepTimer,
+                                    onSyncClock = viewModel::syncDeviceClock,
                                     contentPadding = contentPadding,
                                 )
                             } else {
@@ -251,13 +270,14 @@ fun FlarisApp(viewModel: FlarisViewModel) {
                                 state = state,
                                 onUpdateSettings = viewModel::updateSettings,
                                 onApplyHardwareConfig = viewModel::applyStripHardwareConfig,
+                                onResetDeviceProfile = viewModel::resetDeviceProfile,
                                 contentPadding = contentPadding,
                             )
                         }
                     }
                 }
 
-                // Material 3 Expressive Floating Pill Navigation Bar (with spring-expanding active pill)
+                // Material 3 Expressive Floating Pill Navigation Bar (adapts dynamically to active strip capabilities!)
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -282,7 +302,7 @@ fun FlarisApp(viewModel: FlarisViewModel) {
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            FlarisTab.entries.forEach { tab ->
+                            visibleTabs.forEach { tab ->
                                 val selected = currentTab == tab
                                 val interactionSource = remember { MutableInteractionSource() }
                                 val isPressed by interactionSource.collectIsPressedAsState()

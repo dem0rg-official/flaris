@@ -19,8 +19,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -29,7 +34,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import app.flaris.FlarisUiState
 import app.flaris.i18n.LocalFlarisStrings
 import app.flaris.ui.frosted.FrostedCard
+import java.util.Calendar
 
 @Composable
 fun ScheduleScreen(
@@ -55,9 +60,17 @@ fun ScheduleScreen(
     onDeleteSchedule: (String) -> Unit,
     onStartSleepTimer: (Int) -> Unit,
     onCancelSleepTimer: () -> Unit,
+    onSyncClock: () -> Unit,
     contentPadding: PaddingValues,
 ) {
     val str = LocalFlarisStrings.current
+    val activeDevice = remember(state.devices, state.activeDeviceId) {
+        state.devices.find { it.id == state.activeDeviceId }
+    }
+    val supportsHw = activeDevice?.supportsHardwareSchedule == true
+    val hwSlots = activeDevice?.hardwareScheduleSlots?.toInt() ?: 0
+    val supportsSunrise = activeDevice?.supportsHardwareSunrise == true
+
     var showAddDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -74,20 +87,67 @@ fun ScheduleScreen(
                 Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                     Text(str.scheduleTitle, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        str.scheduleSubtitle,
+                        text = activeDevice?.let { "${it.name} · ${it.protocol}" } ?: str.scheduleSubtitle,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 FilledTonalButton(onClick = { showAddDialog = true }) {
                     Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(str.addRuleBtn, maxLines = 1)
+                    Text(str.addRuleBtn, maxLines = 1, softWrap = false)
                 }
             }
         }
 
-        // Sleep Timer Card
+        // Hardware RTC & Timer Status Card
+        item {
+            FrostedCard(
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = if (supportsHw) Icons.Rounded.Memory else Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (supportsHw) str.hwTimerActiveTitle else str.swTimerOnlyTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = if (supportsHw) {
+                                val base = if (hwSlots == 2) str.hwTimerTwoSlotHint else String.format(str.hwTimerSlotsFmt, hwSlots)
+                                if (state.rtcSynced) "$base · ${str.clockSyncedBadge}" else base
+                            } else {
+                                str.swTimerOnlyHint
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (supportsHw) {
+                        AssistChip(
+                            onClick = onSyncClock,
+                            leadingIcon = { Icon(Icons.Rounded.Sync, null, Modifier.size(16.dp)) },
+                            label = { Text(str.syncClockBtn, maxLines = 1, softWrap = false) },
+                        )
+                    }
+                }
+            }
+        }
+
+        // Sleep Timer Card (writes directly into strip chip on ELK-BLEDDM / ELK-BLEDOM / Zengge!)
         item {
             FrostedCard(
                 shape = RoundedCornerShape(26.dp),
@@ -104,26 +164,31 @@ fun ScheduleScreen(
                             Text(str.sleepTimerTitle, style = MaterialTheme.typography.titleMedium)
                             val rem = state.sleepTimerRemainingSec
                             Text(
-                                text = if (rem > 0) {
-                                    String.format(str.sleepRemainingFmt, rem / 60, rem % 60)
-                                } else {
-                                    str.sleepTimerHint
+                                text = when {
+                                    rem > 0 && state.sleepTimerOffTime.isNotEmpty() ->
+                                        "${String.format(str.sleepHwOffFmt, state.sleepTimerOffTime)} (${String.format(str.sleepRemainingFmt, rem / 60, rem % 60)})"
+                                    rem > 0 ->
+                                        String.format(str.sleepRemainingFmt, rem / 60, rem % 60)
+                                    supportsHw -> str.sleepTimerHintHw
+                                    else -> str.sleepTimerHintSw
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (rem > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
                     Spacer(Modifier.height(12.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(listOf(15, 30, 45, 60)) { mins ->
+                        items(listOf(1, 5, 15, 30, 45, 60)) { mins ->
                             FilledTonalButton(onClick = { onStartSleepTimer(mins) }) {
-                                Text("$mins ${str.minShort}")
+                                Text("$mins ${str.minShort}", maxLines = 1, softWrap = false)
                             }
                         }
                         if (state.sleepTimerRemainingSec > 0) {
                             item {
-                                TextButton(onClick = onCancelSleepTimer) { Text(str.reset) }
+                                TextButton(onClick = onCancelSleepTimer) {
+                                    Text(str.reset, maxLines = 1, softWrap = false)
+                                }
                             }
                         }
                     }
@@ -163,9 +228,13 @@ fun ScheduleScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Icon(
-                            Icons.Rounded.WbTwilight,
+                            imageVector = if (rule.actionKind == "sunrise" || rule.actionKind == "sunset") {
+                                Icons.Rounded.WbTwilight
+                            } else {
+                                Icons.Rounded.PowerSettingsNew
+                            },
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = if (rule.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -210,11 +279,32 @@ fun ScheduleScreen(
     }
 
     if (showAddDialog) {
-        var name by remember { mutableStateOf(str.actionSunrise) }
-        var hour by remember { mutableIntStateOf(7) }
-        var minute by remember { mutableIntStateOf(30) }
-        var actionKind by remember { mutableStateOf("sunrise") }
-        var daysMask by remember { mutableIntStateOf(0b0001_1111) }
+        val now = remember { Calendar.getInstance() }
+        val defaultMinute = (now.get(Calendar.MINUTE) + 2) % 60
+        val defaultHour = (now.get(Calendar.HOUR_OF_DAY) + if (now.get(Calendar.MINUTE) + 2 >= 60) 1 else 0) % 24
+
+        var actionKind by remember { mutableStateOf("power_off") }
+        var name by remember { mutableStateOf(str.actionOff) }
+        var customNameEdited by remember { mutableStateOf(false) }
+        var hour by remember { mutableIntStateOf(defaultHour) }
+        var minute by remember { mutableIntStateOf(defaultMinute) }
+        var daysMask by remember { mutableIntStateOf(0b0111_1111) } // Every day by default
+
+        val actions = remember(supportsSunrise, str.isRu) {
+            if (supportsSunrise) {
+                listOf(
+                    "power_off" to str.actionOff,
+                    "power_on" to str.actionOn,
+                    "sunrise" to str.actionSunrise,
+                    "sunset" to str.actionSunset,
+                )
+            } else {
+                listOf(
+                    "power_off" to str.actionOff,
+                    "power_on" to str.actionOn,
+                )
+            }
+        }
 
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
@@ -223,7 +313,10 @@ fun ScheduleScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = name,
-                        onValueChange = { name = it },
+                        onValueChange = {
+                            name = it
+                            customNameEdited = true
+                        },
                         singleLine = true,
                         label = { Text(str.nameLabel) },
                     )
@@ -231,18 +324,14 @@ fun ScheduleScreen(
                     Slider(value = hour.toFloat(), onValueChange = { hour = it.toInt() }, valueRange = 0f..23f)
                     Slider(value = minute.toFloat(), onValueChange = { minute = it.toInt() }, valueRange = 0f..59f)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(
-                            listOf(
-                                "sunrise" to str.actionSunrise,
-                                "sunset" to str.actionSunset,
-                                "power_on" to str.actionOn,
-                                "power_off" to str.actionOff,
-                            )
-                        ) { (id, label) ->
+                        items(actions) { (id, label) ->
                             FilterChip(
                                 selected = actionKind == id,
-                                onClick = { actionKind = id },
-                                label = { Text(label) },
+                                onClick = {
+                                    actionKind = id
+                                    if (!customNameEdited) name = label
+                                },
+                                label = { Text(label, maxLines = 1, softWrap = false) },
                             )
                         }
                     }
@@ -252,7 +341,7 @@ fun ScheduleScreen(
                             FilterChip(
                                 selected = selected,
                                 onClick = { daysMask = daysMask xor (1 shl idx) },
-                                label = { Text(str.dayLabels[idx]) },
+                                label = { Text(str.dayLabels[idx], maxLines = 1, softWrap = false) },
                             )
                         }
                     }
@@ -260,7 +349,8 @@ fun ScheduleScreen(
             },
             confirmButton = {
                 Button(onClick = {
-                    onAddSchedule(name, hour, minute, daysMask, actionKind, 0xFFFFB84Du, 20)
+                    val safeDays = if (daysMask == 0) 0b0111_1111 else daysMask
+                    onAddSchedule(name, hour, minute, safeDays, actionKind, 0xFFFFB84Du, 20)
                     showAddDialog = false
                 }) { Text(str.add) }
             },

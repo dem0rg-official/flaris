@@ -1,6 +1,5 @@
 package app.flaris.ui.screens
 
-import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -39,7 +39,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -59,7 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.flaris.FlarisUiState
 import app.flaris.i18n.LocalFlarisStrings
-import app.flaris.i18n.localizedSceneName
+import app.flaris.i18n.categoryLabel
 import app.flaris.ui.components.CustomColorPickerDialog
 import app.flaris.ui.components.LiveStripVisualizer
 import app.flaris.ui.frosted.FrostedCard
@@ -82,6 +81,7 @@ fun ScenesScreen(
     state: FlarisUiState,
     livePixels: State<List<UInt>>,
     onPlayFirmwareScene: (String, Int, Int) -> Unit,
+    onSpeedChange: (Int) -> Unit,
     onSetCustomPalette: (List<UInt>) -> Unit,
     onBrightnessChange: (Int) -> Unit,
     onSaveCustomScene: (String, String, Float, String, List<UInt>) -> Unit,
@@ -91,17 +91,25 @@ fun ScenesScreen(
     contentPadding: PaddingValues,
 ) {
     val str = LocalFlarisStrings.current
-    var selectedCategory by remember { mutableStateOf("all") }
+    val activeDevice = remember(state.devices, state.activeDeviceId) {
+        state.devices.find { it.id == state.activeDeviceId }
+    }
+    val supportsEffects = activeDevice?.supportsFirmwareEffects == true && state.firmwareScenes.isNotEmpty()
+    val supportsCustomPalette = activeDevice?.supportsSceneCustomPalette == true
+    val supportsDirection = activeDevice?.supportsSceneDirection == true
+    val supportsSpeed = activeDevice?.supportsEffectSpeed == true
+
+    var selectedCategory by remember(state.activeDeviceId) { mutableStateOf("all") }
     var showBuilder by remember { mutableStateOf(false) }
     var showAddColorDialog by remember { mutableStateOf(false) }
 
-    val categories = listOf(
-        "all" to str.catAll,
-        "life" to str.catLife,
-        "nature" to str.catNature,
-        "festival" to str.catFestival,
-        "atmosphere" to str.catAtmosphere,
-    )
+    // Dynamically derive categories strictly from the active strip's own firmware catalog!
+    val categories = remember(state.firmwareScenes, str.isRu) {
+        val distinct = state.firmwareScenes.map { it.category }.distinct()
+        listOf("all" to str.categoryLabel("all", state.firmwareScenes.size)) +
+            distinct.map { cat -> cat to str.categoryLabel(cat) }
+    }
+
     val directions = listOf(
         1 to str.dirRight,
         2 to str.dirLeft,
@@ -128,20 +136,57 @@ fun ScenesScreen(
                 Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                     Text(str.scenesTitle, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        str.scenesSubtitle,
+                        text = if (activeDevice != null) {
+                            "${activeDevice.name} · ${activeDevice.protocol} (${state.firmwareScenes.size})"
+                        } else {
+                            str.scenesSubtitle
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                FilledTonalButton(onClick = { showBuilder = true }) {
-                    Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(str.customSceneBtn, maxLines = 1)
+                if (supportsCustomPalette) {
+                    FilledTonalButton(onClick = { showBuilder = true }) {
+                        Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(str.customSceneBtn, maxLines = 1, softWrap = false)
+                    }
                 }
             }
         }
 
-        // Controls card
+        if (!supportsEffects) {
+            item {
+                FrostedCard(
+                    shape = RoundedCornerShape(26.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(34.dp),
+                        )
+                        Text(str.noFirmwareScenesTitle, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            str.noFirmwareScenesSubtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            return@LazyColumn
+        }
+
+        // Controls card (adapts strictly to active strip's supported features!)
         item {
             FrostedCard(
                 shape = RoundedCornerShape(26.dp),
@@ -150,104 +195,108 @@ fun ScenesScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     LiveStripVisualizer(pixelsState = livePixels, height = 42.dp)
-                    Spacer(Modifier.height(12.dp))
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    if (supportsCustomPalette) {
+                        Spacer(Modifier.height(12.dp))
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Icon(Icons.Rounded.Palette, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                            Text(
-                                text = if (state.customEffectPalette.isEmpty()) {
-                                    str.sceneColorsDefault
-                                } else {
-                                    "${str.customPaletteLabel} (${state.customEffectPalette.size})"
-                                },
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        }
-                        if (state.customEffectPalette.isNotEmpty()) {
-                            TextButton(onClick = { onSetCustomPalette(emptyList()) }) {
-                                Icon(Icons.Rounded.Refresh, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(str.reset)
-                            }
-                        }
-                    }
-
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        items(state.customEffectPalette) { argb ->
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(argb.toInt()))
-                                    .border(2.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), CircleShape)
-                                    .clickable {
-                                        onSetCustomPalette(state.customEffectPalette.filterNot { it == argb })
-                                    },
-                                contentAlignment = Alignment.Center,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Icon(Icons.Rounded.Close, str.delete, tint = Color.Black.copy(alpha = 0.65f), modifier = Modifier.size(14.dp))
+                                Icon(Icons.Rounded.Palette, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                Text(
+                                    text = if (state.customEffectPalette.isEmpty()) {
+                                        str.sceneColorsDefault
+                                    } else {
+                                        "${str.customPaletteLabel} (${state.customEffectPalette.size})"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                            if (state.customEffectPalette.isNotEmpty()) {
+                                TextButton(onClick = { onSetCustomPalette(emptyList()) }) {
+                                    Icon(Icons.Rounded.Refresh, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(str.reset, maxLines = 1, softWrap = false)
+                                }
                             }
                         }
-                        item {
-                            AssistChip(
-                                onClick = { showAddColorDialog = true },
-                                label = { Text(str.addCustomColor) },
-                            )
-                        }
-                    }
 
-                    Spacer(Modifier.height(8.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(QuickColorSwatches) { argb ->
-                            val inPalette = argb in state.customEffectPalette
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(argb.toInt()))
-                                    .border(
-                                        width = if (inPalette) 2.5.dp else 1.dp,
-                                        color = if (inPalette) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.25f),
-                                        shape = CircleShape,
-                                    )
-                                    .clickable {
-                                        val next = if (inPalette) {
-                                            state.customEffectPalette - argb
-                                        } else {
-                                            (state.customEffectPalette + argb).takeLast(6)
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            items(state.customEffectPalette) { argb ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(argb.toInt()))
+                                        .border(2.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), CircleShape)
+                                        .clickable {
+                                            onSetCustomPalette(state.customEffectPalette.filterNot { it == argb })
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Rounded.Close, str.delete, tint = Color.Black.copy(alpha = 0.65f), modifier = Modifier.size(14.dp))
+                                }
+                            }
+                            item {
+                                AssistChip(
+                                    onClick = { showAddColorDialog = true },
+                                    label = { Text(str.addCustomColor, maxLines = 1, softWrap = false) },
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(QuickColorSwatches) { argb ->
+                                val inPalette = argb in state.customEffectPalette
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(argb.toInt()))
+                                        .border(
+                                            width = if (inPalette) 2.5.dp else 1.dp,
+                                            color = if (inPalette) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.25f),
+                                            shape = CircleShape,
+                                        )
+                                        .clickable {
+                                            val next = if (inPalette) {
+                                                state.customEffectPalette - argb
+                                            } else {
+                                                (state.customEffectPalette + argb).takeLast(6)
+                                            }
+                                            onSetCustomPalette(next)
                                         }
-                                        onSetCustomPalette(next)
-                                    }
-                            )
+                                )
+                            }
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(str.speed, style = MaterialTheme.typography.labelLarge)
-                        Text("${state.sceneSpeedPct}%", style = MaterialTheme.typography.labelLarge)
+                    if (supportsSpeed) {
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(str.speed, style = MaterialTheme.typography.labelLarge)
+                            Text("${state.sceneSpeedPct}%", style = MaterialTheme.typography.labelLarge)
+                        }
+                        Slider(
+                            value = state.sceneSpeedPct.toFloat(),
+                            onValueChange = { s -> onSpeedChange(s.toInt()) },
+                            valueRange = 1f..100f,
+                        )
                     }
-                    Slider(
-                        value = state.sceneSpeedPct.toFloat(),
-                        onValueChange = { s ->
-                            onPlayFirmwareScene(state.activeSceneKey, s.toInt(), state.sceneDirection)
-                        },
-                        valueRange = 1f..100f,
-                    )
+
+                    Spacer(Modifier.height(6.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -257,27 +306,32 @@ fun ScenesScreen(
                     }
                     Slider(
                         value = state.brightness.toFloat(),
-                        onValueChange = { b ->
-                            onBrightnessChange(b.toInt())
-                            onPlayFirmwareScene(state.activeSceneKey, state.sceneSpeedPct, state.sceneDirection)
-                        },
+                        onValueChange = { b -> onBrightnessChange(b.toInt()) },
                         valueRange = 10f..255f,
                     )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(directions) { (dirCode, label) ->
-                            FilterChip(
-                                selected = state.sceneDirection == dirCode,
-                                onClick = { onPlayFirmwareScene(state.activeSceneKey, state.sceneSpeedPct, dirCode) },
-                                label = { Text(label) },
-                            )
+
+                    if (supportsDirection) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(directions) { (dirCode, label) ->
+                                FilterChip(
+                                    selected = state.sceneDirection == dirCode,
+                                    onClick = {
+                                        val key = state.activeSceneKey.ifBlank { state.firmwareScenes.firstOrNull()?.key.orEmpty() }
+                                        if (key.isNotBlank()) {
+                                            onPlayFirmwareScene(key, state.sceneSpeedPct, dirCode)
+                                        }
+                                    },
+                                    label = { Text(label, maxLines = 1, softWrap = false) },
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // User's Custom Scenes with Duplicate & Delete
-        if (state.customScenes.isNotEmpty()) {
+        // User's Custom Scenes (per device, only for strips supporting custom palettes)
+        if (supportsCustomPalette && state.customScenes.isNotEmpty()) {
             item {
                 Text(str.myScenes, style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
@@ -345,14 +399,14 @@ fun ScenesScreen(
             }
         }
 
-        // Category tabs
+        // Dynamic protocol-native category chips
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(categories) { (catId, label) ->
                     FilterChip(
                         selected = selectedCategory == catId,
                         onClick = { selectedCategory = catId },
-                        label = { Text(label) },
+                        label = { Text(label, maxLines = 1, softWrap = false) },
                     )
                 }
             }
@@ -360,17 +414,21 @@ fun ScenesScreen(
 
         items(filteredScenes, key = { it.key }) { scene ->
             val isActive = state.activeSceneKey == scene.key
-            val previewColors = if (state.customEffectPalette.size >= 2) {
+            val previewColors = if (supportsCustomPalette && state.customEffectPalette.size >= 2) {
                 state.customEffectPalette.map { Color(it.toInt()) }
-            } else if (state.customEffectPalette.size == 1) {
+            } else if (supportsCustomPalette && state.customEffectPalette.size == 1) {
                 val c = Color(state.customEffectPalette.first().toInt())
                 listOf(c, c.copy(alpha = 0.45f))
             } else {
-                scene.previewArgb.map { Color(it.toInt()) }.ifEmpty {
-                    listOf(Color(0xFFFF4D79), Color(0xFF38E8FF))
+                val raw = scene.previewArgb.map { Color(it.toInt()) }
+                when {
+                    raw.size >= 2 -> raw
+                    raw.size == 1 -> listOf(raw[0], raw[0].copy(alpha = 0.35f))
+                    else -> listOf(Color(0xFFFF4D79), Color(0xFF38E8FF))
                 }
             }
 
+            val sceneTitle = if (str.isRu) scene.name else scene.nameEn
             FrostedCard(
                 shape = RoundedCornerShape(20.dp),
                 highlighted = isActive,
@@ -382,7 +440,7 @@ fun ScenesScreen(
                     )
                     .clip(RoundedCornerShape(20.dp))
                     .clickable {
-                        onPlayFirmwareScene(scene.key, scene.defaultSpeed.toInt(), state.sceneDirection)
+                        onPlayFirmwareScene(scene.key, state.sceneSpeedPct, state.sceneDirection)
                     }
             ) {
                 Row(
@@ -403,13 +461,13 @@ fun ScenesScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = str.localizedSceneName(scene.key, scene.name),
+                            text = sceneTitle,
                             style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "#${scene.id} · ${str.firmwareAnimSub}",
+                            text = "0x%02X · %s".format(scene.id.toInt(), str.categoryLabel(scene.category)),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -419,7 +477,7 @@ fun ScenesScreen(
         }
     }
 
-    if (showAddColorDialog) {
+    if (showAddColorDialog && supportsCustomPalette) {
         CustomColorPickerDialog(
             initialArgb = state.customEffectPalette.lastOrNull() ?: 0xFF38E8FFu,
             onDismiss = { showAddColorDialog = false },
@@ -431,7 +489,7 @@ fun ScenesScreen(
         )
     }
 
-    if (showBuilder) {
+    if (showBuilder && supportsCustomPalette) {
         var sceneName by remember { mutableStateOf(if (str.isRu) "Моя сцена" else "My Scene") }
         var speed by remember { mutableFloatStateOf(1.2f) }
         val chosenColors = remember { mutableStateListOf(0xFFFF4D79u, 0xFFFFB84Du, 0xFF38E8FFu) }
@@ -456,7 +514,7 @@ fun ScenesScreen(
                         Text(str.sceneColorsLabel, style = MaterialTheme.typography.labelLarge)
                         AssistChip(
                             onClick = { showBuilderHexPicker = true },
-                            label = { Text(str.addCustomColor) },
+                            label = { Text(str.addCustomColor, maxLines = 1, softWrap = false) },
                         )
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

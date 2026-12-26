@@ -26,10 +26,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -67,9 +67,19 @@ fun ColorScreen(
     contentPadding: PaddingValues,
 ) {
     val str = LocalFlarisStrings.current
-    var modeCct by remember { mutableStateOf(false) }
-    var hue by remember { mutableFloatStateOf(345f) }
-    var sat by remember { mutableFloatStateOf(0.75f) }
+    val activeDevice = remember(state.devices, state.activeDeviceId) {
+        state.devices.find { it.id == state.activeDeviceId }
+    }
+    val supportsCct = activeDevice?.supportsCct == true
+
+    var modeCct by remember(state.activeDeviceId) { mutableStateOf(false) }
+    val initHsv = remember(state.activeDeviceId) { argbToHsv(state.selectedColorArgb) }
+    var hue by remember(state.activeDeviceId) { mutableFloatStateOf(initHsv[0]) }
+    var sat by remember(state.activeDeviceId) { mutableFloatStateOf(initHsv[1]) }
+
+    LaunchedEffect(supportsCct) {
+        if (!supportsCct && modeCct) modeCct = false
+    }
 
     val presets = remember(str.isRu) {
         if (str.isRu) {
@@ -104,18 +114,27 @@ fun ColorScreen(
     ) {
         item {
             Text(str.colorTitle, style = MaterialTheme.typography.headlineMedium)
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilterChip(
-                    selected = !modeCct,
-                    onClick = { modeCct = false },
-                    label = { Text(str.modeRgbHsv) },
+            if (activeDevice != null) {
+                Text(
+                    text = "${activeDevice.name} · ${activeDevice.protocol}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                FilterChip(
-                    selected = modeCct,
-                    onClick = { modeCct = true },
-                    label = { Text(str.modeCct) },
-                )
+            }
+            if (supportsCct) {
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FilterChip(
+                        selected = !modeCct,
+                        onClick = { modeCct = false },
+                        label = { Text(str.modeRgbHsv, maxLines = 1, softWrap = false) },
+                    )
+                    FilterChip(
+                        selected = modeCct,
+                        onClick = { modeCct = true },
+                        label = { Text(str.modeCct, maxLines = 1, softWrap = false) },
+                    )
+                }
             }
         }
 
@@ -131,7 +150,7 @@ fun ColorScreen(
                     LiveStripVisualizer(pixelsState = livePixels, height = 44.dp)
                     Spacer(Modifier.height(16.dp))
 
-                    if (!modeCct) {
+                    if (!modeCct || !supportsCct) {
                         HsvColorWheel(
                             hue = hue,
                             sat = sat,
@@ -241,7 +260,7 @@ fun ColorScreen(
                                     .clip(CircleShape)
                                     .background(Color(argb.toInt()))
                             )
-                            Text(label, style = MaterialTheme.typography.labelLarge)
+                            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -257,7 +276,7 @@ fun ColorScreen(
                 ) {
                     Text(str.recentColors, style = MaterialTheme.typography.titleMedium)
                     TextButton(onClick = onClearRecentColors) {
-                        Text(str.clear)
+                        Text(str.clear, maxLines = 1, softWrap = false)
                     }
                 }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -274,6 +293,9 @@ fun ColorScreen(
                                 )
                                 .clickable {
                                     modeCct = false
+                                    val hsv = argbToHsv(argb)
+                                    hue = hsv[0]
+                                    sat = hsv[1]
                                     onSelectColor(argb, true)
                                 }
                         )

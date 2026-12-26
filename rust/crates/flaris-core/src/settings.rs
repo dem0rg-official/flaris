@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::Rgb;
+use crate::{CustomScene, ProtocolKind, Rgb};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ThemeMode {
@@ -56,6 +56,28 @@ impl ColorOrder {
             ColorOrder::Bgr => 0x05,
         }
     }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ColorOrder::Rgb => "rgb",
+            ColorOrder::Rbg => "rbg",
+            ColorOrder::Grb => "grb",
+            ColorOrder::Gbr => "gbr",
+            ColorOrder::Brg => "brg",
+            ColorOrder::Bgr => "bgr",
+        }
+    }
+
+    pub fn from_str_lossy(s: &str) -> Self {
+        match s {
+            "rbg" => ColorOrder::Rbg,
+            "grb" => ColorOrder::Grb,
+            "gbr" => ColorOrder::Gbr,
+            "brg" => ColorOrder::Brg,
+            "bgr" => ColorOrder::Bgr,
+            _ => ColorOrder::Rgb,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -69,11 +91,75 @@ pub struct StripHardwareConfig {
 impl Default for StripHardwareConfig {
     fn default() -> Self {
         Self {
-            ic_type: 0x05, // IC2811F
+            ic_type: 0x00,
             color_order: ColorOrder::Rgb,
-            leds_per_segment: 148,
+            leds_per_segment: 30,
             segment_count: 1,
         }
+    }
+}
+
+impl StripHardwareConfig {
+    /// Clean, neutral per-protocol default hardware configuration for a brand-new strip.
+    pub fn for_protocol(protocol: ProtocolKind) -> Self {
+        match protocol {
+            ProtocolKind::ZenggeLednetWf => Self {
+                ic_type: 0x05, // IC2811F
+                color_order: ColorOrder::Rgb,
+                leds_per_segment: 30,
+                segment_count: 1,
+            },
+            ProtocolKind::Sp110e => Self {
+                ic_type: 0x01, // WS2811 / WS2812B
+                color_order: ColorOrder::Grb,
+                leds_per_segment: 60,
+                segment_count: 1,
+            },
+            _ => Self {
+                ic_type: 0x00,
+                color_order: ColorOrder::Rgb,
+                leds_per_segment: 1,
+                segment_count: 1,
+            },
+        }
+    }
+}
+
+/// Individual persisted profile for a single physical BLE strip (keyed by BLE MAC address).
+/// Every newly discovered strip gets a clean, empty profile with zero leakage from other strips.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeviceProfile {
+    #[serde(default)]
+    pub custom_name: Option<String>,
+    #[serde(default)]
+    pub hardware_config: StripHardwareConfig,
+    #[serde(default = "default_gamma")]
+    pub gamma: f32,
+    #[serde(default)]
+    pub recent_colors: Vec<Rgb>,
+    #[serde(default)]
+    pub custom_scenes: Vec<CustomScene>,
+}
+
+fn default_gamma() -> f32 {
+    2.2
+}
+
+impl DeviceProfile {
+    pub fn clean_for_protocol(protocol: ProtocolKind) -> Self {
+        Self {
+            custom_name: None,
+            hardware_config: StripHardwareConfig::for_protocol(protocol),
+            gamma: 2.2,
+            recent_colors: Vec::new(),
+            custom_scenes: Vec::new(),
+        }
+    }
+}
+
+impl Default for DeviceProfile {
+    fn default() -> Self {
+        Self::clean_for_protocol(ProtocolKind::Unknown)
     }
 }
 
@@ -83,7 +169,9 @@ pub struct AppSettings {
     pub accent_palette: AccentPalette,
     pub sync_accent_with_strip: bool,
     pub frosted_glass_enabled: bool,
+    #[serde(default = "default_gamma")]
     pub gamma: f32,
+    #[serde(default)]
     pub recent_colors: Vec<Rgb>,
     #[serde(default)]
     pub hardware_config: StripHardwareConfig,
@@ -104,14 +192,7 @@ impl Default for AppSettings {
             sync_accent_with_strip: false,
             frosted_glass_enabled: false,
             gamma: 2.2,
-            recent_colors: vec![
-                Rgb::from_hex(0xFF4D79),
-                Rgb::from_hex(0xFFB84D),
-                Rgb::from_hex(0x38E8FF),
-                Rgb::from_hex(0x9D6BFF),
-                Rgb::from_hex(0x32E875),
-                Rgb::from_hex(0xFFFFFF),
-            ],
+            recent_colors: Vec::new(),
             hardware_config: StripHardwareConfig::default(),
             language: default_language(),
         }

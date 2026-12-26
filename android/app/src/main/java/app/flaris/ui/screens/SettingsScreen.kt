@@ -20,9 +20,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -74,20 +76,22 @@ fun SettingsScreen(
     state: FlarisUiState,
     onUpdateSettings: ((FfiSettings) -> FfiSettings) -> Unit,
     onApplyHardwareConfig: (icType: Int, colorOrder: String, ledsPerSegment: Int, segmentCount: Int) -> Unit,
+    onResetDeviceProfile: (String) -> Unit,
     contentPadding: PaddingValues,
 ) {
     val str = LocalFlarisStrings.current
     val haptic = LocalHapticFeedback.current
     val settings = state.settings
-    val activeDevice = state.devices.find { it.id == state.activeDeviceId }
+    val activeDevice = remember(state.devices, state.activeDeviceId) {
+        state.devices.find { it.id == state.activeDeviceId }
+    }
 
-    // Re-sync local text fields whenever active device changes (per-device hardware profile!)
     var icType by remember(state.activeDeviceId, settings.icType) { mutableIntStateOf(settings.icType.toInt()) }
     var colorOrder by remember(state.activeDeviceId, settings.colorOrder) { mutableStateOf(settings.colorOrder) }
     var ledsText by remember(state.activeDeviceId, settings.ledsPerSegment) { mutableStateOf(settings.ledsPerSegment.toString()) }
     var segmentsText by remember(state.activeDeviceId, settings.segmentCount) { mutableStateOf(settings.segmentCount.toString()) }
 
-    val ledsNum = ledsText.toIntOrNull()?.coerceIn(1, 1024) ?: 148
+    val ledsNum = ledsText.toIntOrNull()?.coerceIn(1, 1024) ?: 30
     val segsNum = segmentsText.toIntOrNull()?.coerceIn(1, 32) ?: 1
     val totalLamps = ledsNum * segsNum
 
@@ -142,7 +146,7 @@ fun SettingsScreen(
             )
         }
 
-        // Per-Device Hardware Strip Settings
+        // Per-Device Profile & Capability-Driven Hardware Settings
         item {
             FrostedCard(
                 shape = RoundedCornerShape(26.dp),
@@ -152,7 +156,7 @@ fun SettingsScreen(
                     Text(str.stripConfigTitle, style = MaterialTheme.typography.titleMedium)
                     Text(
                         text = if (activeDevice != null) {
-                            String.format(str.stripConfigForDevice, "${activeDevice.name} (${activeDevice.id})")
+                            String.format(str.stripConfigForDevice, "${activeDevice.name} · ${activeDevice.protocol}")
                         } else {
                             str.stripConfigNoDevice
                         },
@@ -160,77 +164,146 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.primary,
                     )
 
-                    Text(str.icTypeLabel, style = MaterialTheme.typography.labelLarge)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        IcTypeOptions.forEach { (code, label) ->
-                            val displayLabel = if (code == 0 && str.isRu) "Общий" else label
-                            FilterChip(
-                                selected = icType == code,
-                                onClick = { icType = code },
-                                label = { Text(displayLabel) },
+                    if (activeDevice != null) {
+                        val capBadges = buildList {
+                            if (activeDevice.supportsRgb) add("RGB")
+                            if (activeDevice.supportsCct) add(if (str.isRu) "Белый CCT" else "White CCT")
+                            if (activeDevice.supportsAddressable) add(if (str.isRu) "Пиксели / Кисть" else "Pixel Paint")
+                            if (activeDevice.supportsFirmwareEffects) add(if (str.isRu) "${state.firmwareScenes.size} эфф. прошивки" else "${state.firmwareScenes.size} FW modes")
+                            if (activeDevice.supportsSceneCustomPalette) add(if (str.isRu) "Своя палитра" else "Custom Palette")
+                            if (activeDevice.supportsHardwareSchedule) add(if (str.isRu) "Таймер в чипе (${activeDevice.hardwareScheduleSlots})" else "Chip Timer (${activeDevice.hardwareScheduleSlots})")
+                        }
+                        Text(str.capabilitiesLabel, style = MaterialTheme.typography.labelLarge)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            capBadges.forEach { badge ->
+                                AssistChip(
+                                    onClick = {},
+                                    label = { Text(badge, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false) },
+                                )
+                            }
+                        }
+
+                        if (activeDevice.supportsIcConfig) {
+                            Text(str.icTypeLabel, style = MaterialTheme.typography.labelLarge)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                IcTypeOptions.forEach { (code, label) ->
+                                    val displayLabel = if (code == 0 && str.isRu) "Общий" else label
+                                    FilterChip(
+                                        selected = icType == code,
+                                        onClick = { icType = code },
+                                        label = { Text(displayLabel, maxLines = 1, softWrap = false) },
+                                    )
+                                }
+                            }
+                        }
+
+                        if (activeDevice.supportsColorOrder) {
+                            Text(str.colorOrderLabel, style = MaterialTheme.typography.labelLarge)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                ColorOrderOptions.forEach { (id, label) ->
+                                    FilterChip(
+                                        selected = colorOrder == id,
+                                        onClick = { colorOrder = id },
+                                        label = { Text(label, maxLines = 1, softWrap = false) },
+                                    )
+                                }
+                            }
+                        }
+
+                        if (activeDevice.supportsIcConfig) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                OutlinedTextField(
+                                    value = ledsText,
+                                    onValueChange = { s -> ledsText = s.filter { it.isDigit() }.take(4) },
+                                    label = { Text(str.ledsPerSegLabel) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                OutlinedTextField(
+                                    value = segmentsText,
+                                    onValueChange = { s -> segmentsText = s.filter { it.isDigit() }.take(2) },
+                                    label = { Text(str.segmentsLabel) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            Text(
+                                text = String.format(str.totalLampsFmt, totalLamps, ledsNum, segsNum),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                    }
 
-                    Text(str.colorOrderLabel, style = MaterialTheme.typography.labelLarge)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        ColorOrderOptions.forEach { (id, label) ->
-                            FilterChip(
-                                selected = colorOrder == id,
-                                onClick = { colorOrder = id },
-                                label = { Text(label) },
-                            )
+                        if (activeDevice.supportsIcConfig || activeDevice.supportsColorOrder) {
+                            Button(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onApplyHardwareConfig(icType, colorOrder, ledsNum, segsNum)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(str.applyToStrip, maxLines = 1, softWrap = false)
+                            }
                         }
-                    }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = ledsText,
-                            onValueChange = { s -> ledsText = s.filter { it.isDigit() }.take(4) },
-                            label = { Text(str.ledsPerSegLabel) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = segmentsText,
-                            onValueChange = { s -> segmentsText = s.filter { it.isDigit() }.take(2) },
-                            label = { Text(str.segmentsLabel) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-
-                    Text(
-                        text = String.format(str.totalLampsFmt, totalLamps, ledsNum, segsNum),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-
-                    Button(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onApplyHardwareConfig(icType, colorOrder, ledsNum, segsNum)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(str.applyToStrip)
+                        OutlinedButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onResetDeviceProfile(activeDevice.id)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(str.resetStripBtn, maxLines = 1, softWrap = false)
+                        }
                     }
                 }
             }
         }
 
-        // Language selector (System / RU / EN)
+        // Per-device Gamma curve
+        item {
+            FrostedCard(
+                shape = RoundedCornerShape(26.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(str.gammaTitle, style = MaterialTheme.typography.titleMedium)
+                        Text(String.format("%.2f", settings.gamma), style = MaterialTheme.typography.titleMedium)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        str.gammaSubtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Slider(
+                        value = settings.gamma,
+                        onValueChange = { g -> onUpdateSettings { it.copy(gamma = g) } },
+                        valueRange = 1.4f..2.8f,
+                    )
+                }
+            }
+        }
+
+        // Language selector
         item {
             FrostedCard(
                 shape = RoundedCornerShape(26.dp),
@@ -253,7 +326,7 @@ fun SettingsScreen(
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onUpdateSettings { it.copy(language = code) }
                                 },
-                                label = { Text(label) },
+                                label = { Text(label, maxLines = 1, softWrap = false) },
                             )
                         }
                     }
@@ -280,7 +353,7 @@ fun SettingsScreen(
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onUpdateSettings { it.copy(themeMode = id) }
                                 },
-                                label = { Text(label) },
+                                label = { Text(label, maxLines = 1, softWrap = false) },
                             )
                         }
                     }
@@ -295,6 +368,7 @@ fun SettingsScreen(
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
                                 color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier
                                     .then(
                                         if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(18.dp))
@@ -320,7 +394,7 @@ fun SettingsScreen(
                                             .background(Brush.linearGradient(colors))
                                             .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
                                     )
-                                    Text(label, style = MaterialTheme.typography.labelLarge)
+                                    Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
                                 }
                             }
                         }
@@ -352,35 +426,6 @@ fun SettingsScreen(
                         onCheckedChange = { enabled ->
                             onUpdateSettings { it.copy(syncAccentWithStrip = enabled) }
                         }
-                    )
-                }
-            }
-        }
-
-        // Gamma curve
-        item {
-            FrostedCard(
-                shape = RoundedCornerShape(26.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(18.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(str.gammaTitle, style = MaterialTheme.typography.titleMedium)
-                        Text(String.format("%.2f", settings.gamma), style = MaterialTheme.typography.titleMedium)
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        str.gammaSubtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Slider(
-                        value = settings.gamma,
-                        onValueChange = { g -> onUpdateSettings { it.copy(gamma = g) } },
-                        valueRange = 1.4f..2.8f,
                     )
                 }
             }
